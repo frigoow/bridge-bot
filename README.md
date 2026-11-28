@@ -11,6 +11,28 @@ All card-play neural networks (`Q-GRU`, distilled `FastPolicy`, and play-history
 
 ---
 
+## Headline Results
+
+Mirrored duplicate deals (WBF IMPs/board and tricks/board ± 95% CI, 1 core vs 1 core per deal) on strictly unseen holdouts against [BEN](https://github.com/lorserker/ben)'s full unmodified upstream production driver (`ben_full_pimc`: `config/onnx.conf` with SuitC + BGADLL + DDS), matched-pool ONNX+DDS (`ben_dds_auc`, identical `bidder.onnx` and `W × 6` pool), and standalone ONNX card-play networks (`ben_nn_auc`):
+
+| Matchup (Strictly Unseen Deals) | Mode | Pairs | IMPs/board | Tricks/board | Speed (ours vs BEN) |
+|---|---|---:|---:|---:|---:|
+| **Minimal 2-Comp (`200w`, `dds13`)** vs **`ben_full_pimc`** | **All Real Unseen Human Deals** *(1,000 PBN + 292 BBO)* | **1,292** | **+0.30 ± 0.22** (`p = 0.0082`) | **+0.032 ± 0.025** (`p = 0.012`) | **653** vs 822 ms (**20.5% faster**) |
+| **Search Bot (`16w`, `bdraw`)** vs `ben_dds_auc:16:6` | All 5 unseen sets *(Suit+NT+All+Human)* | 4,292 | **+0.31 ± 0.12** (`p = 5.2e-7`) | **+0.053 ± 0.016** | **91** vs 102 ms (**10.8% faster**) |
+| **Search Bot (`32w`, `bdraw`)** vs `ben_dds_auc:32:6` | All 5 unseen sets *(Suit+NT+All+Human)* | 4,292 | **+0.23 ± 0.12** (`p = 1.5e-4`) | **+0.049 ± 0.015** | **176** vs 202 ms (**12.9% faster**) |
+| **4-Trick Rollout (`512w`, `dds9`, no T1–4 DDS)** vs **`ben_full_pimc`** | **All Real Unseen Human Deals** *(1,000 PBN + 292 BBO)* | **1,292** | −0.20 ± 0.25 (`p = 0.12`, even) | −0.034 ± 0.027 | **482** vs 878 ms (**1.82× faster**) |
+| **Stochastic Rollout (`768w`, `dds9:rtemp=0.50`)** vs **`ben_full_pimc`** | **All Real Unseen Human Deals** *(1,000 PBN + 292 BBO)* | **1,292** | −0.16 ± 0.26 (`p = 0.24`, even) | −0.040 ± 0.027 | **747** vs 888 ms (**15.8% faster**) |
+| **NT `Q-GRU`** vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | **+0.88 ± 0.34** (`p < 1e-6`) | **+0.088 ± 0.050** | 6.0 vs 5.7 ms |
+| **NT `FastPolicy`** (`512→256`) vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | **+0.52 ± 0.33** (`p = 0.002`) | **+0.064 ± 0.049** | **2.0** vs 4.6 ms (**2.3× faster**) |
+| **Suit `Q-GRU`** vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | +0.23 ± 0.27 | +0.017 ± 0.035 | 6.0 vs 5.6 ms |
+| **Suit `FastPolicy`** (`512→256`) vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | +0.13 ± 0.27 | +0.017 ± 0.032 | **1.8** vs 4.4 ms (**2.4× faster**) |
+
+*(The minimal 2-component bot uses only `FastPolicy` + play-history GRU `BeliefNet` `bdraw + dedup`, ~14.2 MB total, with zero SuitC, BGADLL, carding heuristics, or opening-lead specialists. On BEN's own self-bid `ben_all_eval_1000.bin`, `200w dds13` plays statistically even with `ben_full_pimc` at `−0.15 ± 0.22 IMPs`, `−0.003 trk`, `219W–204L`, `666` vs `826 ms`. On real human auctions where BEN's auction filter falls back, `BeliefNet` recovers the hidden-card posterior from the live trick sequence.)*
+
+For full per-strain breakdowns, the 1,000-pair component ablation (`FastPolicy` + `BeliefNet` `bdraw` accounting for `+0.93 IMPs/bd` over bare PIMC+DDS), neural rollout (`dds9`, `rtemp`, `rbranch`) and endgame sweeps, and multi-core latency scaling (25× lower worst-case tail latency with `dds9`), see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+---
+
 ## How the Bot Works
 
 Trick-taking card games share the same core structure: **imperfect information** (hidden opponent/partner hands), **card-counting constraints** (voids revealed by failing to follow suit), **suit-permutation symmetry**, and **exact solvability in the endgame**. Rather than hand-engineering Bridge card-play heuristics, `bridge-bot` instantiates the shared `cardbot-framework` pipeline with just ~1,060 lines of Bridge rules, scoring, and canonical state encoding:
@@ -37,6 +59,7 @@ The shared search engine (`cardbot::raceMoves`) uses one unified parameter **`K`
 - **Belot & Manille (8-trick games):** 4 neural rollout tricks + exact C++ alpha-beta endgame (`K = 3–4`).
 - **Bridge — 4-Trick Neural Rollouts (`K = 9`, `dds9:rex9`, zero Trick 1–4 DDS):** `FastPolicy` plays Tricks 1–4 with touching-card equivalence collapsing (`collapse`), common-random-numbers candidate racing (`raceMoves`), and a tapered root `Q-GRU` blend (`qb=0.06`); [Bo Haglund's DDS](https://github.com/dds-bridge/dds) solves the last 9 tricks. Matches the exact 4-trick rollout horizon of Belot/Manille while cutting worst-case 16-thread tail latency **25×** compared to 13-trick DDS (`146 ms` vs `3,832 ms`).
 - **Bridge — Exact-from-Trick-1 (`K = 13`, `dds13:rex13`):** Evaluates every world directly with Bo Haglund's DDS (matching BEN's evaluator for strict apples-to-apples comparisons).
+- **Zero-Cost Stochastic Rollout Exploration (`rtemp`):** Sampling `FastPolicy` rollouts with mild deterministic CRN softmax temperature (`rtemp=0.50`) avoids greedy rollout myopia at ~1% runtime overhead (`+0.60 ± 0.53 IMPs/bd`, `p = 0.026` over greedy `72w dds9` on unseen BBO Daylongs; outperforms multi-branch tree search `rbranch` at equal compute).
 - **Persistent Work-Stealing Multi-Core Pool (`t<N>`):** Parallelizes world evaluations within each move while keeping `thread_local` DDS solver contexts warm (`t1 == t16` bit-identical determinism verified).
 
 ---
@@ -51,27 +74,6 @@ We evaluate against [**BEN**](https://github.com/lorserker/ben) (GPL-3.0, fetche
 - **`ben_full_pimc` ([tools/opponents/ben_full_driver.py](tools/opponents/ben_full_driver.py)):** Runs BEN's complete unmodified upstream `config/onnx.conf` production driver (`BotLead`, `Sample.init_rollout_states` drawing 5,000–30,000 boards → 200 samples, `CardPlayer`, `carding.py`, `libsuitc.so` suit combinations, `BGADLL.so` PIMC declaring/defending, and `dds3`, single-threaded per worker).
 - **How Bidding Info Is Used:** In shared-auction comparisons, **both** bots share BEN's exact `bidder.onnx` (exact Bayesian auction log-likelihood ranking over candidate worlds) and `bidinfo.onnx` (15 canonicalized HCP/suit-length summary floats read by our `Q-GRU`, `FastPolicy`, and `BeliefNet`), isolating 100% pure card play. For zero-BEN standalone play, our own 1.2 MB C++ [AuctionModel](cpp/bridge/auction_model.h) (`checkpoints/auction_v1.bin`) replaces `bidder.onnx`.
 - **Strictly Unseen Holdouts:** Every evaluation set is strictly disjoint from training — 1,000 unseen BEN-bid Suit deals (`seed=999999`), 1,000 unseen BEN-bid NT deals (`seed=999999`), 1,000 unseen natural All-Strain deals (`seed=888888`, 782 Suit + 218 NT), and **1,292 real unseen human tournament deals** with full human auctions (**1,000** stratified tournament PBNs in `eval_pbn_unseen_1000.pbn` + **292** real BBO Daylongs in `eval_bbo_unseen.pbn`, zero human/BBO boards in training).
-
----
-
-## Results
-
-Mirrored duplicate deals (WBF IMPs/board and tricks/board ± 95% CI, 1 core vs 1 core per deal) against [BEN](https://github.com/lorserker/ben)'s unmodified ONNX networks (`ben_nn_auc`), ONNX+DDS engine (`ben_dds_auc`, identical `bidder.onnx` & `W × 6` pool), and complete upstream production driver (`ben_full_pimc`):
-
-| Matchup (Strictly Unseen Deals) | Mode | Pairs | IMPs/board | Tricks/board | Speed (ours vs BEN) |
-|---|---|---:|---:|---:|---:|
-| **NT `Q-GRU`** vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | **+0.88 ± 0.34** (`p < 1e-6`) | **+0.088 ± 0.050** | 6.0 vs 5.7 ms |
-| **NT `FastPolicy`** (`512→256`) vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | **+0.52 ± 0.33** (`p = 0.002`) | **+0.064 ± 0.049** | **2.0** vs 4.6 ms |
-| **Suit `Q-GRU`** vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | +0.23 ± 0.27 | +0.017 ± 0.035 | 6.0 vs 5.6 ms |
-| **Suit `FastPolicy`** (`512→256`) vs `ben_nn_auc` | NN vs NN *(zero search)* | 1,000 | +0.13 ± 0.27 | +0.017 ± 0.032 | **1.8** vs 4.4 ms |
-| **Search Bot (`16w`)** vs `ben_dds_auc:16:6` | All 5 unseen sets *(Suit+NT+All+Human)* | 4,292 | **+0.31 ± 0.12** (`p = 5.2e-7`) | **+0.053 ± 0.016** | **91** vs 102 ms |
-| **Search Bot (`32w`)** vs `ben_dds_auc:32:6` | All 5 unseen sets *(Suit+NT+All+Human)* | 4,292 | **+0.23 ± 0.12** (`p = 1.5e-4`) | **+0.049 ± 0.015** | **176** vs 202 ms |
-| **Minimal 2-Comp (`200w`, `dds13`)** vs **`ben_full_pimc`** | **All Real Unseen Human Deals** *(1,000 PBN + 292 BBO)* | **1,292** | **+0.30 ± 0.22** (`p = 0.0082`) | **+0.032 ± 0.025** (`p = 0.012`) | **653** vs 822 ms (**20.5% faster**) |
-| **4-Trick Rollout (`512w`, `dds9`, no T1–4 DDS)** vs **`ben_full_pimc`** | **All Real Unseen Human Deals** *(1,000 PBN + 292 BBO)* | **1,292** | −0.20 ± 0.25 (`p = 0.12`, even) | −0.034 ± 0.027 | **482** vs 878 ms (**1.82× faster**) |
-
-*(On BEN's own self-bid `ben_all_eval_1000.bin`, minimal `200w dds13` plays statistically even with `ben_full_pimc` at `−0.15 ± 0.22 IMPs`, `−0.003 trk`, `219W–204L`, `666` vs `826 ms`. On real human auctions where BEN's auction filter falls back, `BeliefNet` `bdraw + dedup` recovers the hidden-card posterior from the live trick sequence.)*
-
-For full per-strain breakdowns, the 1,000-pair component ablation (`FastPolicy` + `BeliefNet` `bdraw` accounting for `+0.93 IMPs/bd` over bare PIMC+DDS), neural rollout (`dds9`, `rtemp`, `rbranch`) & endgame sweeps, and multi-core latency scaling, see [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ---
 

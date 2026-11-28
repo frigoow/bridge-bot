@@ -1,6 +1,53 @@
 # Bridge Card-Play Benchmarks
 
-Permanent record of all duplicate-deal evaluations (mirrored pairs: A plays NS at table 1 and EW at table 2 on the exact same 52 cards & contract; WBF IMPs/board and tricks/board with paired 95% confidence intervals).
+Permanent record of all duplicate-deal evaluations (mirrored pairs: A plays NS at table 1 and EW at table 2 on the exact same 52 cards and contract; WBF IMPs/board and tricks/board with paired 95% confidence intervals).
+
+---
+
+## Headline Results (Final Deployed Models)
+
+All models below are card-play only (sharing BEN's `bidder.onnx` / `bidinfo.onnx` for fair comparisons), trained from scratch on a single RTX 3060 with no human play logs. The minimal 2-component search bot uses only `FastPolicy` + play-history GRU `BeliefNet` (`bdraw + dedup`, ~14.2 MB total, zero SuitC, zero BGADLL, zero carding heuristics, zero opening-lead specialists).
+
+### 1. Vs Full Unmodified Upstream BEN (`config/onnx.conf`: SuitC + BGADLL + DDS)
+
+| Our Bot vs `ben_full_pimc` | Strictly Unseen Dataset | Pairs | IMPs/board | Tricks/board | A win / tie / loss | A ms/choice | B ms/choice |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Minimal 2-Comp `200w:pool=6` (`dds13`)** | **Pooled Real Human (1,000 PBN + 292 BBO)** | **1,292** | **+0.303 ± 0.224** (`p = 0.0082`) | **+0.032 ± 0.025** (`p = 0.012`) | **23.4% / 58.7% / 18.0%** | **653.2** | **821.8 (20.5% faster)** |
+| Minimal 2-Comp `200w:pool=6` (`dds13`) | Real Human Tournament PBNs | 1,000 | +0.243 ± 0.256 | +0.022 ± 0.027 | 22.2% / 60.1% / 17.7% (`p = 0.024`) | **644.9** | 819.5 (21.3% faster) |
+| Minimal 2-Comp `200w:pool=6` (`dds13`) | Real Human BBO Daylongs | 292 | **+0.507 ± 0.466** (`p = 0.033`) | **+0.065 ± 0.059** (`p = 0.031`) | 27.4% / 53.8% / 18.8% | **681.6** | 829.6 (17.8% faster) |
+| Minimal 2-Comp `200w:pool=6` (`dds13`) | BEN-bid All-Strain (`ben_all_eval_1000`) | 1,000 | −0.147 ± 0.218 | −0.003 ± 0.028 | 21.9% / 57.7% / 20.4% | **665.6** | 825.8 (19.4% faster) |
+| **4-Trick Rollout `512w:pool=4` (`dds9`, no T1–4 DDS)** | **Pooled Real Human (1,000 PBN + 292 BBO)** | **1,292** | **−0.203 ± 0.254** (`p = 0.12`) | −0.034 ± 0.027 | 23.5% / 49.3% / 27.2% | **481.5** | **878.2 (1.82× faster)** |
+| **Stochastic `768w:pool=4` (`dds9:rtemp=0.50`)** | **Pooled Real Human (1,000 PBN + 292 BBO)** | **1,292** | **−0.155 ± 0.258** (`p = 0.24`) | −0.040 ± 0.027 | 22.5% / 50.7% / 26.8% | **747.2** | **887.5 (15.8% faster)** |
+
+Full breakdown in [§11a](#11a-minimal-2-component-bot--neural-rollouts-vs-full-upstream-ben-ben_full_pimc).
+
+### 2. Matched-Pool Showdown vs `ben_dds_auc` (4,292 Strictly Unseen Deals)
+
+| Matchup (identical `bidder.onnx` & `W×6` pool) | Strictly Unseen Dataset | Pairs | IMPs/board | Tricks/board | A win / tie / loss | A ms/choice | B ms/choice |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`16w:pool=6` (`bdraw + dedup`) vs `ben_dds_auc:16:6`** | **Pooled (Suit + NT + All + BBO + PBN)** | **4,292** | **+0.314 ± 0.123** (`p = 5.2e-7`) | **+0.053 ± 0.016** (`p = 7.6e-11`) | **28.3% / 50.7% / 21.0%** | **91.3** | **102.4 (10.8% faster)** |
+| **`32w:pool=6` (`bdraw + dedup`) vs `ben_dds_auc:32:6`** | **Pooled (Suit + NT + All + BBO + PBN)** | **4,292** | **+0.230 ± 0.119** (`p = 1.5e-4`) | **+0.049 ± 0.015** (`p = 2.2e-10`) | **27.1% / 53.1% / 19.8%** | **175.5** | **201.6 (12.9% faster)** |
+| **Minimal 2-Comp `16w:pool=6` (no lead nets) vs `ben_dds_auc:16:6`** | BEN-bid All-Strain (`ben_all_eval_1000`) | 1,000 | **+0.409 ± 0.236** (`p = 7e-4`) | **+0.054 ± 0.031** (`p = 6e-4`) | 28.1% / 52.1% / 19.8% | **97.4** | **110.9 (12.2% faster)** |
+| **4-Trick Rollout `128w:pool=4` (`dds9`) vs `ben_dds_auc:32:6`** | BEN-bid All-Strain (`ben_all_eval_1000`) | 500 | **+0.272 ± 0.364** | +0.023 ± 0.047 | 26.6% / 51.2% / 22.2% | **241.4** | 256.3 |
+
+Per-dataset splits and component ablation (`A1`–`A7`) in [§8](#8-belief-guided-proposal-sampling-bdraw--multiplicity-preserving-deduplication--definitive-all-strain-showdown-2026-11-27), [§10](#10-1000-pair-component-ablation-study-ben_all_eval_1000bin-16wpool6-vs-ben_dds_auc166-2026-11-27), and [§11b](#11b-pure-nn--matched-pool-ben_dds_auc-on-1000-unseen-real-human-pbns-eval_pbn_unseen_1000pbn).
+
+### 3. Standalone Neural Play (Zero Search) & Multi-Core Rollout Latency
+
+| Benchmark | Setup | Pairs / States | Result | Speed |
+|---|---|---:|---|---|
+| **Standalone `Q-GRU` (NT)** vs `ben_nn_auc` | `nt_auc_dmc8m_best_ben.bin` (zero search) | 1,000 NT pairs | **+0.877 ± 0.336 IMPs/bd**, +0.088 trk (`p < 1e-6`) | 6.03 vs 5.68 ms |
+| **Standalone `FastPolicy` (NT)** vs `ben_nn_auc` | `nt_auc_dmc8m_fast.bin` (1.7 MB, zero search) | 1,000 NT pairs | **+0.521 ± 0.333 IMPs/bd**, +0.064 trk (`p = 0.002`) | **2.00 vs 4.56 ms (2.3× faster)** |
+| **Standalone `Q-GRU` (Suit)** vs `ben_nn_auc` | `suit_auc_exit2_q.bin` (zero search) | 1,000 Suit pairs | **+0.23 ± 0.27 IMPs/bd**, +0.017 trk | 5.99 vs 5.63 ms |
+| **Standalone `FastPolicy` (Suit)** vs `ben_nn_auc` | `suit_auc_exit2_fast.bin` (1.7 MB, zero search) | 1,000 Suit pairs | **+0.13 ± 0.27 IMPs/bd**, +0.017 trk | **1.81 vs 4.36 ms (2.4× faster)** |
+| **Stochastic CRN Rollouts (`rtemp=0.50`)** vs greedy | `72w dds9:rex9` (equal time, 1.01×) | 292 BBO pairs | **+0.603 ± 0.531 IMPs/bd** (`p = 0.026`) | 54.3 vs 53.5 ms |
+| **Multi-Core Tail Latency (`T=16` threads)** | `roll dds9 W=128` vs `dds13 W=32` | 120 early states | **26× lower max latency** (**146.2 ms** vs 3,832.5 ms) | **51.2 ms** vs 116.8 ms mean |
+
+Details in [§5](#5-fair-shared-ben-bidder-trump-only-card-play-battle-585-dim-bridgesuitaucencoder-2026-11-25), [§7](#7-full-auction-aware-no-trump-nt_auc-585-dim-bridgentaucencoder-2026-11-2627), [§9](#9-neural-rollouts-dds8dds9-no-trick-1-dds-multi-core-scaling--high-w-ablation-2026-11-27), and [§11c](#11c-rollout-exploration-ablation-rbranch-top-2-minimax-vs-rtemp-zero-cost-stochastic-sampling-bridge_duel-292-bbo-daylongs).
+
+---
+
+## Full Chronological Benchmark Log
 
 ## 1. Initial Baseline & Established Opponents Ladder (2026-11-24, commit `0e39def`)
 
@@ -438,14 +485,4 @@ Investigated breaking greedy `argmax` bias inside `dds9:rex9` neural rollouts (`
 - Standalone `suit_auc_early_fast` vs `ben_nn_auc` (1,000 Suit pairs): `−0.246 ± 0.287 IMPs/bd`, `−0.068 ± 0.035 trk` (weaker than ExIt2 search-trained `suit_auc_exit2_fast` `+0.13 ± 0.27`, confirming that ExIt search targets matter more on Suit than extra Q-GRU distillation).
 - Standalone `nt_auc_early_fast` vs `ben_nn_auc` (1,000 NT pairs): `+0.463 ± 0.326 IMPs/bd`, `+0.059 ± 0.047 trk` (`37.4% W / 32.4% L`, close to `nt_auc_dmc8m_fast` `+0.521 ± 0.333`).
 - `128w:pool=4:dds9` with `early_fast` vs `ben_dds_auc:32:6` (1,000 All-Strain pairs): `−0.134 ± 0.247 IMPs/bd`, `+0.015 ± 0.033 trk` (`27.3% W / 46.5% T / 26.2% L`, `235.6` vs `252.3 ms`) — kept ExIt2 `suit_auc_exit2_fast` + `nt_auc_dmc8m_fast` as deployed models.
-
-
-
-
-
-
-
-
-
-
 
