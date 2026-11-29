@@ -15,8 +15,12 @@ namespace bridge {
 
 inline constexpr int kBridgeStateDim = 570;
 inline constexpr int kBridgeAucStateDim = 585;  // 570 + 15 canonical bidinfo floats (hcp[3] + shp[3*4])
+inline constexpr int kBridgeRichStateDim = 629; // 585 + 44 canonical raw-auction summary floats
 inline constexpr int kBridgePlyDim = 66;
+inline constexpr int kBridgeRichPlyDim = 78;    // 66 play-ply dims + 12 auction-call token dims
 inline constexpr int kBridgeMaxPlies = 52;
+inline constexpr int kBridgeRichMaxAuc = 32;    // up to 32 auction calls prepended before play plies
+inline constexpr int kBridgeRichMaxPlies = kBridgeRichMaxAuc + kBridgeMaxPlies;  // 84
 inline constexpr int kBridgeActionDim = 76;
 inline constexpr int kBridgeMaxLegal = 13;
 inline constexpr int kBridgePolicyDim = 52;
@@ -27,8 +31,16 @@ int encodeBridgeState(const BridgeGame& g, int seat, float* state, float* histor
 /** Encodes 585-dim state = 570-dim base + 15 canonical-suit BEN bidinfo features; returns n_plies. */
 int encodeBridgeAucState(const BridgeGame& g, int seat, float* state, float* history);
 
-/** Dispatches 570 vs 585 state encoding according to model's expected state_dim. */
+/**
+ * Encodes 629-dim state (585 + 44 canonicalized raw-auction summary features) and, when
+ * `history != nullptr`, writes a unified chronological 78-dim sequence of
+ * [auction_calls (up to 32) ..., play_plies (0..52) ...]; returns total sequence length.
+ */
+int encodeBridgeRichState(const BridgeGame& g, int seat, float* state, float* history);
+
+/** Dispatches 570 / 585 / 629 state (and 66 / 78 history) encoding according to model dimensions. */
 inline int encodeBridgeStateForDim(const BridgeGame& g, int seat, int state_dim, float* state, float* history) {
+    if (state_dim == kBridgeRichStateDim) return encodeBridgeRichState(g, seat, state, history);
     if (state_dim == kBridgeAucStateDim) return encodeBridgeAucState(g, seat, state, history);
     return encodeBridgeState(g, seat, state, history);
 }
@@ -141,6 +153,28 @@ struct BridgeNtAucEncoder : BridgeEncoder {
 
     int encode(const BridgeGame& g, int seat, float* state, float* history) const {
         return encodeBridgeAucState(g, seat, state, history);
+    }
+};
+
+/** Rich raw-auction Suit specialist encoder (629-dim state, 78-dim [auction..., play...] GRU sequence). */
+struct BridgeSuitRichEncoder : BridgeSuitAucEncoder {
+    static constexpr int kStateDim = kBridgeRichStateDim;
+    static constexpr int kPlyDim = kBridgeRichPlyDim;
+    static constexpr int kMaxPlies = kBridgeRichMaxPlies;
+
+    int encode(const BridgeGame& g, int seat, float* state, float* history) const {
+        return encodeBridgeRichState(g, seat, state, history);
+    }
+};
+
+/** Rich raw-auction No-Trump specialist encoder (629-dim state, 78-dim [auction..., play...] GRU sequence). */
+struct BridgeNtRichEncoder : BridgeNtAucEncoder {
+    static constexpr int kStateDim = kBridgeRichStateDim;
+    static constexpr int kPlyDim = kBridgeRichPlyDim;
+    static constexpr int kMaxPlies = kBridgeRichMaxPlies;
+
+    int encode(const BridgeGame& g, int seat, float* state, float* history) const {
+        return encodeBridgeRichState(g, seat, state, history);
     }
 };
 

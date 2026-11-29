@@ -154,18 +154,32 @@ class BridgeDMCTrainer(dmc.DMCTrainer):
 
 
 def load_state_dict_expand(model: torch.nn.Module, path: str) -> None:
-    """Loads state_dict, zero-padding extra input columns when expanding 570 -> 585 state_dim."""
+    """Loads state_dict, zero-padding extra input columns when expanding state_dim (570->585->629)
+    or ply_dim (66->78). For BeliefNet.state_fc (which concatenates [state, 156 marginals]),
+    preserves the trailing 156 marginal columns at the end of the expanded weight matrix."""
     sd = torch.load(path, map_location="cpu", weights_only=True)
     cur = model.state_dict()
+    is_belief = hasattr(model, "n_cards") and hasattr(model, "n_seats")
+    marg_dim = int(model.n_cards * model.n_seats) if is_belief else 0
     for k, v in list(sd.items()):
         if k in cur and v.ndim == 2 and cur[k].ndim == 2 and v.shape[0] == cur[k].shape[0] and v.shape[1] < cur[k].shape[1]:
             expanded = torch.zeros_like(cur[k])
-            expanded[:, : v.shape[1]] = v
+            if is_belief and k == "state_fc.weight" and marg_dim > 0 and v.shape[1] > marg_dim:
+                old_s = v.shape[1] - marg_dim
+                new_s = cur[k].shape[1] - marg_dim
+                expanded[:, :old_s] = v[:, :old_s]
+                expanded[:, new_s:] = v[:, old_s:]
+            else:
+                expanded[:, : v.shape[1]] = v
             sd[k] = expanded
     model.load_state_dict(sd)
 
 
 def make_env(mode: str, envs: int, seed: int, threads: int):
+    if mode == "suit_rich":
+        return bridge_cpp.SuitRichBatchEnv(envs, seed=seed, threads=threads), 0
+    if mode == "nt_rich":
+        return bridge_cpp.NtRichBatchEnv(envs, seed=seed, threads=threads), 1
     if mode == "suit_auc":
         return bridge_cpp.SuitAucBatchEnv(envs, seed=seed, threads=threads), 0
     if mode == "nt_auc":
@@ -179,7 +193,7 @@ def make_env(mode: str, envs: int, seed: int, threads: int):
 
 def main():
     ap = argparse.ArgumentParser(description="Train Bridge QGRU (+ optional BeliefNet) with DMC")
-    ap.add_argument("--mode", choices=["all", "suit", "nt", "suit_auc", "nt_auc"], default="all")
+    ap.add_argument("--mode", choices=["all", "suit", "nt", "suit_auc", "nt_auc", "suit_rich", "nt_rich"], default="all")
     ap.add_argument("--ben-deals", type=str, default=None, help="BDP1 binary pool of BEN-bid deals for suit_auc")
     ap.add_argument("--eval-ben-deals", type=str, default=None, help="BDP1 binary eval set for ben_nn_auc evals")
     ap.add_argument("--episodes", type=int, default=1_000_000)
@@ -245,7 +259,8 @@ def main():
         eps_start=args.eps_start,
         eps_end=args.eps_end,
         ply_bucket=13,
-        n_buckets=4,
+        n_buckets=6 if env.MAX_PLIES > 52 else 4,
+        max_decisions=52,
         extra_keys=extra_keys,
         seed=args.seed,
         log_every=10,

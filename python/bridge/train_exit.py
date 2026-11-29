@@ -35,7 +35,7 @@ from bridge.suit_perm import SuitPermAugmenter
 
 def main():
     ap = argparse.ArgumentParser(description="Bridge Expert Iteration (ExIt) trainer")
-    ap.add_argument("--mode", choices=["all", "suit", "nt", "suit_auc", "nt_auc"], default="all")
+    ap.add_argument("--mode", choices=["all", "suit", "nt", "suit_auc", "nt_auc", "suit_rich", "nt_rich"], default="all")
     ap.add_argument("--ben-deals", type=str, default=None, help="BDP1 binary pool of BEN-bid deals for suit_auc")
     ap.add_argument("--eval-ben-deals", type=str, default=None, help="BDP1 binary eval set for ben_nn_auc evals")
     ap.add_argument("--deals", type=int, default=2500, help="Total search-played deals to collect")
@@ -48,6 +48,12 @@ def main():
     ap.add_argument("--teacher-q", type=str, default="", help="Teacher QGruModel .bin")
     ap.add_argument("--teacher-qb", type=float, default=0.0)
     ap.add_argument("--teacher-lik", type=float, default=0.0)
+    ap.add_argument("--teacher-auction", type=str, default="", help="Optional C++ AuctionModel .bin for auction-filtered ExIt")
+    ap.add_argument("--teacher-apf", type=int, default=1, help="AuctionModel tournament prefilter multiplier")
+    ap.add_argument("--teacher-bt", type=float, default=1.5, help="Teacher BeliefModel temperature")
+    ap.add_argument("--teacher-collapse", action="store_true", help="Collapse touching cards in teacher rollouts")
+    ap.add_argument("--teacher-rtemp", type=float, default=0.0, help="Teacher CRN stochastic rollout temperature")
+    ap.add_argument("--teacher-pool", type=int, default=2, help="Teacher world pool multiplier")
     ap.add_argument("--eps", type=float, default=0.04)
     ap.add_argument("--threads", type=int, default=16)
 
@@ -67,10 +73,19 @@ def main():
     ap.add_argument("--seed", type=int, default=101)
     args = ap.parse_args()
 
-    sf = {"all": -1, "suit": 0, "nt": 1, "suit_auc": 0, "nt_auc": 1}[args.mode]
-    is_auc = args.mode in ("suit_auc", "nt_auc")
+    sf = {"all": -1, "suit": 0, "nt": 1, "suit_auc": 0, "nt_auc": 1, "suit_rich": 0, "nt_rich": 1}[args.mode]
+    is_rich = args.mode in ("suit_rich", "nt_rich")
+    is_auc = is_rich or args.mode in ("suit_auc", "nt_auc")
     use_pool = is_auc or bool(args.ben_deals)
-    state_dim = bridge_cpp.SuitAucBatchEnv.STATE_DIM if is_auc else bridge_cpp.BatchEnv.STATE_DIM
+    if is_rich:
+        state_dim = bridge_cpp.SuitRichBatchEnv.STATE_DIM
+        ply_dim = bridge_cpp.SuitRichBatchEnv.PLY_DIM
+    elif is_auc:
+        state_dim = bridge_cpp.SuitAucBatchEnv.STATE_DIM
+        ply_dim = bridge_cpp.SuitAucBatchEnv.PLY_DIM
+    else:
+        state_dim = bridge_cpp.BatchEnv.STATE_DIM
+        ply_dim = bridge_cpp.BatchEnv.PLY_DIM
     if args.ben_deals:
         n_pool = bridge_cpp.load_ben_deal_pool(args.ben_deals)
         if n_pool <= 0:
@@ -102,6 +117,12 @@ def main():
             strain_filter=sf,
             use_deal_pool=use_pool,
             state_dim=state_dim,
+            auction_path=args.teacher_auction,
+            auc_prefilter=args.teacher_apf,
+            belief_temp=args.teacher_bt,
+            collapse=args.teacher_collapse,
+            rollout_temp=args.teacher_rtemp,
+            pool=args.teacher_pool,
         )
         nrows = len(raw["n_legal"])
         total_rows += nrows
@@ -119,7 +140,6 @@ def main():
 
     # 2. Initialize / warm-start QGRU, BeliefNet, FastPolicy
     from bridge.train_dmc import load_state_dict_expand
-    ply_dim = bridge_cpp.BatchEnv.PLY_DIM
     action_dim = bridge_cpp.BatchEnv.ACTION_DIM
     policy_dim = bridge_cpp.BatchEnv.POLICY_DIM
 

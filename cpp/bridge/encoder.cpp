@@ -172,6 +172,123 @@ int encodeBridgeAucState(const BridgeGame& g, int seat, float* state, float* his
     return n_plies;
 }
 
+int encodeBridgeRichState(const BridgeGame& g, int seat, float* state, float* history) {
+    // 1. Base 585-dim state (570 base + 15 canonical bidinfo)
+    encodeBridgeAucState(g, seat, state, nullptr);
+    std::memset(state + kBridgeAucStateDim, 0,
+                std::size_t(kBridgeRichStateDim - kBridgeAucStateDim) * sizeof(float));
+
+    const Contract& c = g.contract();
+    const int strain = c.strain;
+    const int n_calls = c.hasAuction() ? int(c.auction.n_calls) : 0;
+
+    // 2. Append 44 canonical raw-auction summary features at [585..629):
+    //    [585..605): 4 rel-seats x 5 strains (canon_suit 0..3, 4=NT) bid indicator
+    //    [605..621): 4 rel-seats x 4 (opened, max_level/7, doubled, redoubled)
+    //    [621..625): 4 global flags (nonpass_cnt/16, competitive, preempt, slam_try)
+    //    [625..629): 4 rel-seats x 1 (first_bid_level/7)
+    if (n_calls > 0) {
+        int opener_rel = -1;
+        int n_nonpass = 0;
+        int team_bid_mask = 0;
+        bool has_preempt = false;
+        bool has_slam_try = false;
+        std::array<int, 4> max_lvl{};
+        std::array<int, 4> first_lvl{};
+        std::array<bool, 4> has_x{};
+        std::array<bool, 4> has_xx{};
+        int prev_lvl = 0;
+
+        for (int ci = 0; ci < n_calls; ++ci) {
+            const int call = int(c.auction.calls[std::size_t(ci)]);
+            if (call == kCallPass) continue;
+            const int caller = c.auction.seatOf(ci);
+            const int r = relSeat(caller, seat);
+            ++n_nonpass;
+            team_bid_mask |= (1 << teamOf(caller));
+            if (call == kCallDouble) {
+                has_x[std::size_t(r)] = true;
+            } else if (call == kCallRedouble) {
+                has_xx[std::size_t(r)] = true;
+            } else if (isBidCall(call)) {
+                const int lvl = bidLevel(call);
+                const int bs = bidStrain(call);
+                const int cbs = (bs == kNT) ? 4 : canonSuit(bs, strain);
+                state[585 + r * 5 + cbs] = 1.0f;
+                if (opener_rel < 0) opener_rel = r;
+                if (first_lvl[std::size_t(r)] == 0) first_lvl[std::size_t(r)] = lvl;
+                if (lvl > max_lvl[std::size_t(r)]) max_lvl[std::size_t(r)] = lvl;
+                if ((prev_lvl == 0 && lvl >= 3) || (prev_lvl > 0 && lvl - prev_lvl >= 2 && lvl >= 3)) {
+                    has_preempt = true;
+                }
+                if ((lvl == 4 && bs == kNT) || lvl >= 5) {
+                    has_slam_try = true;
+                }
+                prev_lvl = lvl;
+            }
+        }
+        for (int r = 0; r < 4; ++r) {
+            state[605 + r * 4 + 0] = (r == opener_rel) ? 1.0f : 0.0f;
+            state[605 + r * 4 + 1] = float(max_lvl[std::size_t(r)]) / 7.0f;
+            state[605 + r * 4 + 2] = has_x[std::size_t(r)] ? 1.0f : 0.0f;
+            state[605 + r * 4 + 3] = has_xx[std::size_t(r)] ? 1.0f : 0.0f;
+            state[625 + r] = float(first_lvl[std::size_t(r)]) / 7.0f;
+        }
+        state[621] = float(std::min(n_nonpass, 16)) / 16.0f;
+        state[622] = (team_bid_mask == 3) ? 1.0f : 0.0f;
+        state[623] = has_preempt ? 1.0f : 0.0f;
+        state[624] = has_slam_try ? 1.0f : 0.0f;
+    }
+
+    // 3. Unified chronological 78-dim GRU sequence: [auction calls (up to 32)..., play plies...]
+    const int n_play = g.nPlies();
+    const int auc_start = std::max(0, n_calls - kBridgeRichMaxAuc);
+    const int n_auc = n_calls - auc_start;
+    const int total_len = n_auc + n_play;
+    if (history && total_len > 0) {
+        std::memset(history, 0, std::size_t(total_len) * kBridgeRichPlyDim * sizeof(float));
+        // Auction prefix tokens
+        for (int i = 0; i < n_auc; ++i) {
+            const int ci = auc_start + i;
+            const int call = int(c.auction.calls[std::size_t(ci)]);
+            const int caller = c.auction.seatOf(ci);
+            float* row = history + std::size_t(i) * kBridgeRichPlyDim;
+            row[52 + relSeat(caller, seat)] = 1.0f;
+            row[66] = 1.0f;  // is_bid token
+            if (call == kCallPass) {
+                row[75] = 1.0f;
+            } else if (call == kCallDouble) {
+                row[76] = 1.0f;
+            } else if (call == kCallRedouble) {
+                row[77] = 1.0f;
+            } else if (isBidCall(call)) {
+                const int lvl = bidLevel(call);
+                const int bs = bidStrain(call);
+                row[67 + (lvl - 1)] = 1.0f;
+                if (bs == kNT) {
+                    row[74] = 1.0f;
+                } else {
+                    row[60 + canonSuit(bs, strain)] = 1.0f;
+                    row[65] = (strain != kNT && bs == strain) ? 1.0f : 0.0f;
+                }
+            }
+        }
+        // Play ply tokens (identical [0..66) layout to encodeBridgeState)
+        const auto& hist = g.history();
+        for (int i = 0; i < n_play; ++i) {
+            const PlayRecord& pr = hist[std::size_t(i)];
+            float* row = history + std::size_t(n_auc + i) * kBridgeRichPlyDim;
+            row[canonCard(int(pr.card), strain)] = 1.0f;
+            row[52 + relSeat(int(pr.seat), seat)] = 1.0f;
+            row[56 + int(pr.pos)] = 1.0f;
+            row[60 + canonSuit(int(pr.led_suit), strain)] = 1.0f;
+            row[64] = float(i / 4) / 12.0f;
+            row[65] = (strain != kNT && suitOf(int(pr.card)) == strain) ? 1.0f : 0.0f;
+        }
+    }
+    return total_len;
+}
+
 void encodeBridgeAction(const BridgeGame& g, int seat, int card, float* out) {
     std::memset(out, 0, std::size_t(kBridgeActionDim) * sizeof(float));
     const int strain = g.contract().strain;

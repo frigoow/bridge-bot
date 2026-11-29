@@ -33,7 +33,10 @@ std::vector<std::string> splitColon(const std::string& s) {
     return parts;
 }
 
-bool validStateDim(int d) { return d == kBridgeStateDim || d == kBridgeAucStateDim; }
+bool validStateDim(int d) {
+    return d == kBridgeStateDim || d == kBridgeAucStateDim || d == kBridgeRichStateDim;
+}
+bool validPlyDim(int d) { return d == kBridgePlyDim || d == kBridgeRichPlyDim; }
 
 std::shared_ptr<const cardbot::FastPolicyModel> loadFast(const std::string& path) {
     auto m = std::make_shared<cardbot::FastPolicyModel>();
@@ -45,7 +48,7 @@ std::shared_ptr<const cardbot::FastPolicyModel> loadFast(const std::string& path
 
 std::shared_ptr<const cardbot::QGruModel> loadQGru(const std::string& path) {
     auto m = std::make_shared<cardbot::QGruModel>();
-    if (!m->load(path, "BRQ1", -1, 0, kBridgePlyDim, kBridgeActionDim) || !validStateDim(m->stateDim())) {
+    if (!m->load(path, "BRQ1", -1, 0, 0, kBridgeActionDim) || !validStateDim(m->stateDim()) || !validPlyDim(m->plyDim())) {
         throw std::runtime_error("bridge::makeAgent: failed to load QGru " + path);
     }
     return m;
@@ -53,7 +56,7 @@ std::shared_ptr<const cardbot::QGruModel> loadQGru(const std::string& path) {
 
 std::shared_ptr<const cardbot::BeliefModel> loadBelief(const std::string& path) {
     auto m = std::make_shared<cardbot::BeliefModel>();
-    if (!m->load(path, kCards, 3, "BRB1", -1, 0, kBridgePlyDim) || !validStateDim(m->stateDim())) {
+    if (!m->load(path, kCards, 3, "BRB1", -1, 0, 0) || !validStateDim(m->stateDim()) || !validPlyDim(m->plyDim())) {
         throw std::runtime_error("bridge::makeAgent: failed to load BeliefModel " + path);
     }
     return m;
@@ -280,8 +283,9 @@ cardbot::Agent<BridgeGame> makeAgent(const std::string& spec) {
             const cardbot::QGruModel* model = (strain == kNT && nm) ? nm.get()
                                             : (strain != kNT && sm) ? sm.get()
                                                                     : unified.get();
-            thread_local std::vector<float> state(kBridgeAucStateDim), hist(std::size_t(kBridgeMaxPlies) * kBridgePlyDim);
+            thread_local std::vector<float> state(kBridgeRichStateDim), hist(std::size_t(kBridgeRichMaxPlies) * kBridgeRichPlyDim);
             state.resize(std::size_t(model->stateDim()));
+            hist.resize(std::size_t(kBridgeRichMaxPlies) * std::size_t(model->plyDim()));
             const int np = encodeBridgeStateForDim(g, g.toMove(), model->stateDim(), state.data(), hist.data());
             std::vector<float> act(legal.size() * kBridgeActionDim);
             for (std::size_t k = 0; k < legal.size(); ++k) {

@@ -42,6 +42,8 @@ PYBIND11_MODULE(bridge_cpp, m) {
     cardbot::bindBatchEnv<BridgeGame, BridgeNtEncoder>(m, "NtBatchEnv");
     cardbot::bindBatchEnv<BridgeGame, BridgeSuitAucEncoder>(m, "SuitAucBatchEnv");
     cardbot::bindBatchEnv<BridgeGame, BridgeNtAucEncoder>(m, "NtAucBatchEnv");
+    cardbot::bindBatchEnv<BridgeGame, BridgeSuitRichEncoder>(m, "SuitRichBatchEnv");
+    cardbot::bindBatchEnv<BridgeGame, BridgeNtRichEncoder>(m, "NtRichBatchEnv");
     cardbot::bindQGru(m);
     cardbot::bindFastPolicy(m);
     cardbot::bindBeliefModel(m);
@@ -336,12 +338,17 @@ PYBIND11_MODULE(bridge_cpp, m) {
           [](int num_deals, int worlds, int endgame_tricks, int root_exact_tricks,
              const std::string& fast_path, const std::string& belief_path, const std::string& q_path,
              double q_blend, double lik_weight, double eps, std::uint64_t seed, int threads,
-             int strain_filter, float reward_scale, bool use_deal_pool, int state_dim) {
-              if (state_dim != kBridgeStateDim && state_dim != kBridgeAucStateDim) {
-                  throw std::invalid_argument("collect_exit_dataset: state_dim must be 570 or 585");
+             int strain_filter, float reward_scale, bool use_deal_pool, int state_dim,
+             const std::string& auction_path, int auc_prefilter, double belief_temp,
+             bool collapse, double rollout_temp, int pool_mult) {
+              if (state_dim != kBridgeStateDim && state_dim != kBridgeAucStateDim && state_dim != kBridgeRichStateDim) {
+                  throw std::invalid_argument("collect_exit_dataset: state_dim must be 570, 585, or 629");
               }
+              const int out_ply_dim = (state_dim == kBridgeRichStateDim) ? kBridgeRichPlyDim : kBridgePlyDim;
+              const int out_max_plies = (state_dim == kBridgeRichStateDim) ? kBridgeRichMaxPlies : kBridgeMaxPlies;
               SearchOptions base_opt;
               base_opt.worlds = std::max(1, worlds);
+              base_opt.pool = std::max(1, pool_mult);
               base_opt.endgame_tricks = endgame_tricks;
               base_opt.root_exact_tricks = root_exact_tricks;
               base_opt.use_dds_endgame = true;
@@ -349,6 +356,10 @@ PYBIND11_MODULE(bridge_cpp, m) {
               base_opt.z = -1.0;
               base_opt.q_blend = q_blend;
               base_opt.fast_lik_weight = lik_weight;
+              base_opt.belief_temp = belief_temp;
+              base_opt.auc_prefilter = std::max(1, auc_prefilter);
+              base_opt.collapse_touching = collapse;
+              base_opt.rollout_temp = rollout_temp;
               if (!fast_path.empty()) {
                   auto fm = std::make_shared<cardbot::FastPolicyModel>();
                   if (!fm->load(fast_path, "BRP1", -1, 0, kBridgePolicyDim))
@@ -357,21 +368,27 @@ PYBIND11_MODULE(bridge_cpp, m) {
               }
               if (!belief_path.empty()) {
                   auto bm = std::make_shared<cardbot::BeliefModel>();
-                  if (!bm->load(belief_path, kCards, 3, "BRB1", -1, 0, kBridgePlyDim))
+                  if (!bm->load(belief_path, kCards, 3, "BRB1", -1, 0, 0))
                       throw std::runtime_error("collect_exit_dataset: cannot load belief " + belief_path);
                   base_opt.belief_model = bm;
               }
               if (!q_path.empty()) {
                   auto qm = std::make_shared<cardbot::QGruModel>();
-                  if (!qm->load(q_path, "BRQ1", -1, 0, kBridgePlyDim, kBridgeActionDim))
+                  if (!qm->load(q_path, "BRQ1", -1, 0, 0, kBridgeActionDim))
                       throw std::runtime_error("collect_exit_dataset: cannot load q " + q_path);
                   base_opt.q_model = qm;
+              }
+              if (!auction_path.empty()) {
+                  auto am = std::make_shared<AuctionModel>();
+                  if (!am->load(auction_path))
+                      throw std::runtime_error("collect_exit_dataset: cannot load auction " + auction_path);
+                  base_opt.auction_model = am;
               }
               auto deal_pool = use_deal_pool ? globalBenDealPool() : nullptr;
 
               struct Row {
-                  std::array<float, kBridgeAucStateDim> state{};
-                  std::vector<float> history;  // n_plies * kBridgePlyDim
+                  std::array<float, kBridgeRichStateDim> state{};
+                  std::vector<float> history;  // n_seq * out_ply_dim
                   std::int32_t n_plies = 0;
                   std::array<float, kBridgeMaxLegal * kBridgeActionDim> legal_actions{};
                   std::array<std::int32_t, kBridgeMaxLegal> legal_slots{};
@@ -412,10 +429,10 @@ PYBIND11_MODULE(bridge_cpp, m) {
                               row.legal_slots.fill(-1);
                               row.q_targets.fill(0.0f);
                               row.n_legal = int(legal.size());
-                              row.history.resize(std::size_t(g.nPlies()) * kBridgePlyDim);
+                              row.history.resize(std::size_t(out_max_plies) * std::size_t(out_ply_dim));
                               row.n_plies = encodeBridgeStateForDim(
-                                  g, seat, state_dim, row.state.data(),
-                                  row.history.empty() ? nullptr : row.history.data());
+                                  g, seat, state_dim, row.state.data(), row.history.data());
+                              row.history.resize(std::size_t(row.n_plies) * std::size_t(out_ply_dim));
                               for (std::size_t k = 0; k < legal.size(); ++k) {
                                   encodeBridgeAction(g, seat, legal[k], row.legal_actions.data() + k * kBridgeActionDim);
                                   row.legal_slots[k] = canonCard(legal[k], strain);
@@ -448,7 +465,7 @@ PYBIND11_MODULE(bridge_cpp, m) {
               for (const auto& v : per_thread) total += py::ssize_t(v.size());
 
               py::array_t<float> state({total, py::ssize_t(state_dim)});
-              py::array_t<float> history({total, py::ssize_t(kBridgeMaxPlies), py::ssize_t(kBridgePlyDim)});
+              py::array_t<float> history({total, py::ssize_t(out_max_plies), py::ssize_t(out_ply_dim)});
               py::array_t<std::int32_t> n_plies(total);
               py::array_t<float> legal_actions({total, py::ssize_t(kBridgeMaxLegal), py::ssize_t(kBridgeActionDim)});
               py::array_t<std::int32_t> legal_slots({total, py::ssize_t(kBridgeMaxLegal)});
@@ -496,7 +513,9 @@ PYBIND11_MODULE(bridge_cpp, m) {
           py::arg("q_path") = "", py::arg("q_blend") = 0.0, py::arg("lik_weight") = 0.0,
           py::arg("eps") = 0.04, py::arg("seed") = 1, py::arg("threads") = 16,
           py::arg("strain_filter") = -1, py::arg("reward_scale") = 500.0f,
-          py::arg("use_deal_pool") = false, py::arg("state_dim") = kBridgeStateDim);
+          py::arg("use_deal_pool") = false, py::arg("state_dim") = kBridgeStateDim,
+          py::arg("auction_path") = "", py::arg("auc_prefilter") = 1, py::arg("belief_temp") = 1.5,
+          py::arg("collapse") = false, py::arg("rollout_temp") = 0.0, py::arg("pool") = 2);
 
     // Multi-threaded C++ exact DD opening-lead dataset collector on BEN-bid deals (ply == 0).
     // Returns state [N, state_dim], legal_mask [N, 52], dd_score [N, 52] (defender dup score / 500),

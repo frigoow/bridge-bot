@@ -486,3 +486,31 @@ Investigated breaking greedy `argmax` bias inside `dds9:rex9` neural rollouts (`
 - Standalone `nt_auc_early_fast` vs `ben_nn_auc` (1,000 NT pairs): `+0.463 ± 0.326 IMPs/bd`, `+0.059 ± 0.047 trk` (`37.4% W / 32.4% L`, close to `nt_auc_dmc8m_fast` `+0.521 ± 0.333`).
 - `128w:pool=4:dds9` with `early_fast` vs `ben_dds_auc:32:6` (1,000 All-Strain pairs): `−0.134 ± 0.247 IMPs/bd`, `+0.015 ± 0.033 trk` (`27.3% W / 46.5% T / 26.2% L`, `235.6` vs `252.3 ms`) — kept ExIt2 `suit_auc_exit2_fast` + `nt_auc_dmc8m_fast` as deployed models.
 
+---
+
+## 12. Rich Raw-Auction Encoding (`629/78`) & `bidinfo` Dropout/Noise (`v2.0`, 2026-11-29)
+
+Expanded the canonical state from `585 → 629` floats (+44 compact per-seat auction features: opener, suit calls, jumps, doubles/redoubles, fit/competition flags) and the GRU sequence from `66`-dim play-only (`≤ 52` plies) to `78`-dim chronological `[auction..., play...]` (`≤ 76` plies), and trained `BeliefNet` with `--bidinfo-drop 0.15 --bidinfo-noise 0.10` for out-of-distribution robustness on human auctions.
+
+### Training Progression & Standalone Neural Results (`1,000` unseen pairs vs `ben_nn_auc`)
+- **Suit `ExIt Gen 3` → `BeliefNet v3` (2M) → `ExIt Gen 4`:**
+  - `suit_rich_exit3_fast`: `+0.238 ± 0.292 IMPs/bd`, `+0.009 ± 0.033 trk` (up from `v1.0` `suit_auc_exit2_fast`'s `+0.128 ± 0.270`).
+  - `suit_rich_belief_v3_best`: `comb(bw=0.25) = 90.82%` (vs `v1.0` `90.64%`), `bel_only = 84.16%`.
+  - `suit_rich_exit4_q`: `+0.247 ± 0.299 IMPs/bd`, `+0.022 ± 0.034 trk`; `suit_rich_exit4_fast`: `+0.189 ± 0.274 IMPs/bd`.
+- **NT `DMC 8M → 16M` (24× sym) → direct distillation → `BeliefNet v4` (1.72M):**
+  - `nt_rich_dmc16m_fast` (1.87 MB stateless MLP, zero search): **`+0.410 ± 0.325 IMPs/bd`**, `+0.034 ± 0.049 trk` (`37.7% W / 27.8% T / 34.5% L`, `2.02` vs `4.62 ms/choice`).
+  - `nt_rich_exit3_fast` (12k NT ExIt): regressed to `−0.268 ± 0.333` (confirming that on NT, 16M-deal 24×-symmetric DMC beats 12k-deal 32-world double-dummy ExIt; discarded).
+  - `nt_rich_belief_v4_best`: jumped **`+2.03 pp`** on `bel_only` (`88.03% → 90.06%`), **`+1.11 pp`** on `comb(bw=0.25)` (`92.31% → 93.42%`), and **`+1.87 pp`** on `top16` (`88.75% → 90.62%`).
+
+### Stage 7 Unseen Showdown (`16w:pool=6:dds13:rex13:bdraw:norace`, Minimal 2-Component Stack)
+
+Deployed `v2.0` stack (`suit_rich_exit4_fast`, `suit_rich_belief_v3_best`, `nt_rich_dmc16m_fast`, `nt_rich_belief_v4_best`, ~18.8 MB ONNX total) vs `ben_dds_auc:16:6` and directly vs `v1.0` (`585/54`):
+
+| Matchup (Strictly Unseen Deals) | Pairs | IMPs/board | Tricks/board | A win / tie / loss | A ms/choice | B ms/choice |
+|---|---:|---:|---:|---:|---:|---:|
+| **`v2.0` (`629/78`) vs `ben_dds_auc:16:6`** *(BEN All-Strain)* | 1,000 | **+0.298 ± 0.231** (`p = 0.011`) | **+0.056 ± 0.032** (`p = 6e-4`) | **28.7% / 52.0% / 19.3%** | **104.0** | 119.6 (13% faster) |
+| **`v2.0` (`629/78`) vs `v1.0` (`585/54`)** *(BEN All-Strain)* | 1,000 | +0.131 ± 0.238 | +0.025 ± 0.030 | 23.6% / 56.4% / 20.0% | 105.5 | 104.9 |
+| **`v2.0` (`629/78`) vs `ben_dds_auc:16:6`** *(Human BBO Daylongs)* | 292 | +0.418 ± 0.560 | **+0.062 ± 0.059** (`p = 0.039`) | 29.1% / 47.9% / 22.9% | **108.2** | 121.5 (11% faster) |
+| **`v2.0` (`629/78`) vs `v1.0` (`585/54`)** *(Human BBO Daylongs)* | 292 | **+0.596 ± 0.509** (`p = 0.022`) | +0.034 ± 0.057 | **27.4% / 51.7% / 20.9%** | 110.8 | 109.5 |
+
+

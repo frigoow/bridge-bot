@@ -90,6 +90,12 @@ def main():
     ap.add_argument("--weight-decay", type=float, default=1e-4)
     ap.add_argument("--sample-temp", type=float, default=0.35,
                     help="Softmax sampling temp on 30% of envs so BeliefNet generalizes beyond greedy plays")
+    ap.add_argument("--bidinfo-drop", type=float, default=0.0,
+                    help="Fraction of training states with bidinfo[570:585] zeroed out for off-system auction robustness")
+    ap.add_argument("--bidinfo-noise", type=float, default=0.0,
+                    help="Std of Gaussian noise added to bidinfo[570:585] on 25%% of states")
+    ap.add_argument("--resume", type=str, default=None, help="Optional .pt checkpoint to warm-start BeliefNet")
+    ap.add_argument("--rich", action="store_true", help="Use 629-dim state + 78-dim [auction..., play...] GRU sequence")
     ap.add_argument("--eval-every", type=int, default=200, help="Rounds between unseen world-rank evals")
     ap.add_argument("--out", type=str, default="checkpoints/suit_auc_belief_v2.bin")
     ap.add_argument("--seed", type=int, default=777)
@@ -106,25 +112,35 @@ def main():
         raise RuntimeError(f"Failed to load BEN deal pool {args.ben_deals}")
     print(f"Loaded {n_pool:,} BEN-bid deals into C++ pool from {args.ben_deals}", flush=True)
 
-    env = bridge_cpp.SuitAucBatchEnv(args.envs, args.threads, args.seed)
+    env = (bridge_cpp.SuitRichBatchEnv(args.envs, args.threads, args.seed) if args.rich
+           else bridge_cpp.SuitAucBatchEnv(args.envs, args.threads, args.seed))
     env.set_collect_belief(True)
     state_dim = env.STATE_DIM
     ply_dim = env.PLY_DIM
     max_plies = env.MAX_PLIES
     max_legal = env.MAX_LEGAL
 
-    actor = FastPolicy(state_dim, 52, h1=args.actor_h1, h2=args.actor_h2).to(dev)
-    actor.load_state_dict(torch.load(args.actor_fast, map_location="cpu", weights_only=True))
+    actor_sd = torch.load(args.actor_fast, map_location="cpu", weights_only=True)
+    actor_in_dim = int(actor_sd["fc1.weight"].shape[1])
+    actor = FastPolicy(actor_in_dim, 52, h1=args.actor_h1, h2=args.actor_h2).to(dev)
+    actor.load_state_dict(actor_sd)
     actor.eval()
     lead_actor = None
+    lead_in_dim = state_dim
     if args.actor_lead:
-        lead_actor = FastPolicy(state_dim, 52, h1=args.lead_h1, h2=args.lead_h2).to(dev)
-        lead_actor.load_state_dict(torch.load(args.actor_lead, map_location="cpu", weights_only=True))
+        lead_sd = torch.load(args.actor_lead, map_location="cpu", weights_only=True)
+        lead_in_dim = int(lead_sd["fc1.weight"].shape[1])
+        lead_actor = FastPolicy(lead_in_dim, 52, h1=args.lead_h1, h2=args.lead_h2).to(dev)
+        lead_actor.load_state_dict(lead_sd)
         lead_actor.eval()
 
     model = BeliefNet(state_dim, ply_dim, n_cards=52, n_seats=3,
                       state_hidden=args.state_hidden, gru_hidden=args.gru_hidden).to(dev)
-    aug = SuitPermAugmenter(dev, state_dim=state_dim)
+    if args.resume:
+        from bridge.train_dmc import load_state_dict_expand
+        load_state_dict_expand(model, args.resume)
+        print(f"Warm-started BeliefNet from {args.resume} (state_dim={state_dim}, ply_dim={ply_dim})", flush=True)
+    aug = SuitPermAugmenter(dev, state_dim=state_dim, ply_dim=ply_dim)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
     total_rounds = max(1, math.ceil(args.episodes / args.envs))
@@ -176,8 +192,9 @@ def main():
                 if max_p > 0:
                     buf_hist[step, :, :max_p, :].copy_(torch.from_numpy(obs["history"][:, :max_p, :]).to(dev))
 
-                # Only store states with ply > 0 (since ply == 0 is handled by bidder.onnx!)
-                keep = active & (np_np > 0)
+                # Keep ply > 0 (or all active plies when --rich so BeliefNet also learns ply-0 auction beliefs)
+                is_ply0 = (s_t[:, 550] < 0.5).cpu().numpy()  # dummy_visible == 0 iff ply == 0
+                keep = active if args.rich else (active & (~is_ply0))
                 buf_state[step].copy_(s_t)
                 buf_np[step].copy_(np_t)
                 buf_bt[step].copy_(torch.from_numpy(obs["belief_targets"]).to(dev))
@@ -185,11 +202,11 @@ def main():
                 valid_step[step].copy_(torch.from_numpy(keep).to(dev))
 
                 # Pick action via FastPolicy (and lead_actor at ply == 0!)
-                logits52 = actor(s_t).float()
+                logits52 = actor(s_t[:, :actor_in_dim]).float()
                 if lead_actor is not None:
-                    is_lead = (np_t == 0)
+                    is_lead = s_t[:, 550] < 0.5
                     if is_lead.any():
-                        lead_l = lead_actor(s_t[is_lead]).float()
+                        lead_l = lead_actor(s_t[is_lead, :lead_in_dim]).float()
                         logits52[is_lead] = lead_l
                 valid_a = idx_range < nl_t.unsqueeze(1)
                 act_logits = torch.gather(logits52, 1, ls_t.clamp(min=0)).masked_fill(~valid_a, -1e9)
@@ -215,11 +232,12 @@ def main():
         bt_all = buf_bt[:steps_run].reshape(-1, 52)[v_idx]
         bm_all = buf_bm[:steps_run].reshape(-1, 52, 3)[v_idx]
 
-        # 2. Train BeliefNet across ALL ply-bucketed minibatches of this round with 6x suit-perm!
+        # 2. Train BeliefNet across ALL ply-bucketed minibatches of this round with 6x/24x suit-perm!
         model.train()
-        buckets = (n_plies // 8).clamp(0, 6)
+        n_bkt = (max_plies // 8) + 1
+        buckets = (n_plies // 8).clamp(0, n_bkt - 1)
         schedule = []
-        for bkt in range(7):
+        for bkt in range(n_bkt):
             bidx = torch.nonzero(buckets == bkt, as_tuple=False).squeeze(-1)
             nb = bidx.numel()
             if nb == 0:
@@ -240,9 +258,21 @@ def main():
             btb = bt_all[idx]
             bmb = bm_all[idx]
 
-            # 6x canonical suit permutation on GPU!
+            # 6x/24x canonical suit permutation on GPU!
             pid = aug.sample_perm_ids(sb)
             sb = aug.permute_state(sb, pid)
+            if state_dim >= 585 and (args.bidinfo_drop > 0.0 or args.bidinfo_noise > 0.0):
+                sb = sb.clone()
+                if args.bidinfo_noise > 0.0:
+                    n_mask = torch.rand(sb.shape[0], device=dev) < 0.25
+                    if n_mask.any():
+                        sb[n_mask, 570:585] = sb[n_mask, 570:585] + torch.randn(
+                            int(n_mask.sum().item()), 15, device=dev, dtype=sb.dtype
+                        ) * args.bidinfo_noise
+                if args.bidinfo_drop > 0.0:
+                    d_mask = torch.rand(sb.shape[0], device=dev) < args.bidinfo_drop
+                    if d_mask.any():
+                        sb[d_mask, 570:585] = 0.0
             h_idx = aug.ply_idx[pid].unsqueeze(1).expand(-1, h_len, -1)
             hb = torch.gather(hb, 2, h_idx)
             c_idx = aug.card_idx[pid]

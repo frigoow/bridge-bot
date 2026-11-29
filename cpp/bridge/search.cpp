@@ -472,7 +472,7 @@ SearchResult searchCard(const BridgeGame& g, const SearchOptions& opt, std::mt19
     }
     if (qnet) {
         std::vector<float> state(std::size_t(qnet->stateDim()));
-        std::vector<float> hist(std::size_t(kBridgeMaxPlies) * kBridgePlyDim);
+        std::vector<float> hist(std::size_t(kBridgeRichMaxPlies) * std::size_t(qnet->plyDim()));
         const int np = encodeBridgeStateForDim(g, seat, qnet->stateDim(), state.data(), hist.data());
         std::vector<float> act(legal.size() * kBridgeActionDim);
         for (std::size_t k = 0; k < legal.size(); ++k) {
@@ -516,7 +516,7 @@ SearchResult searchCard(const BridgeGame& g, const SearchOptions& opt, std::mt19
 
     if (use_bnet) {
         std::vector<float> state(std::size_t(bnet->stateDim()));
-        std::vector<float> hist(std::size_t(kBridgeMaxPlies) * kBridgePlyDim);
+        std::vector<float> hist(std::size_t(kBridgeRichMaxPlies) * std::size_t(bnet->plyDim()));
         const int np = encodeBridgeStateForDim(g, seat, bnet->stateDim(), state.data(), hist.data());
         std::vector<float> marg_in(kCards * 3, 0.0f);
         for (int c = 0; c < kCards; ++c) {
@@ -726,7 +726,7 @@ SearchResult searchCardOnWorlds(const BridgeGame& g, const std::vector<BridgeGam
     }
     if (qnet) {
         std::vector<float> state(std::size_t(qnet->stateDim()));
-        std::vector<float> hist(std::size_t(kBridgeMaxPlies) * kBridgePlyDim);
+        std::vector<float> hist(std::size_t(kBridgeRichMaxPlies) * std::size_t(qnet->plyDim()));
         const int np = encodeBridgeStateForDim(g, seat, qnet->stateDim(), state.data(), hist.data());
         std::vector<float> act(legal.size() * kBridgeActionDim);
         for (std::size_t k = 0; k < legal.size(); ++k) {
@@ -991,7 +991,7 @@ std::vector<double> scoreWorldsBelief(const BridgeGame& g, const std::vector<Bri
     const auto m_raw = sampler.cardMarginals();
 
     std::vector<float> state(std::size_t(bnet->stateDim()));
-    std::vector<float> hist(std::size_t(kBridgeMaxPlies) * kBridgePlyDim);
+    std::vector<float> hist(std::size_t(kBridgeRichMaxPlies) * std::size_t(bnet->plyDim()));
     const int np = encodeBridgeStateForDim(g, seat, bnet->stateDim(), state.data(), hist.data());
     std::vector<float> marg_in(kCards * 3, 0.0f);
     for (int c = 0; c < kCards; ++c) {
@@ -1111,7 +1111,7 @@ std::vector<BridgeGame> sampleWorldsBelief(const BridgeGame& g, int count, const
         if (bnet && bnet->numCards() == kCards && bnet->numSeats() == 3) {
             const auto m_raw = sampler.cardMarginals();
             std::vector<float> state(std::size_t(bnet->stateDim()));
-            std::vector<float> hist(std::size_t(kBridgeMaxPlies) * kBridgePlyDim);
+            std::vector<float> hist(std::size_t(kBridgeRichMaxPlies) * std::size_t(bnet->plyDim()));
             const int np = encodeBridgeStateForDim(g, seat, bnet->stateDim(), state.data(), hist.data());
             std::vector<float> marg_in(kCards * 3, 0.0f);
             for (int c = 0; c < kCards; ++c) {

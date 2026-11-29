@@ -26,7 +26,7 @@ from bridge.train_dmc import make_env
 
 def main():
     ap = argparse.ArgumentParser(description="Distill Bridge QGRU into FastPolicy (BRP1)")
-    ap.add_argument("--mode", choices=["all", "suit", "nt", "suit_auc", "nt_auc"], default="all")
+    ap.add_argument("--mode", choices=["all", "suit", "nt", "suit_auc", "nt_auc", "suit_rich", "nt_rich"], default="all")
     ap.add_argument("--ben-deals", type=str, default=None, help="BDP1 binary pool of BEN-bid deals for suit_auc")
     ap.add_argument("--teacher", required=True, help="Path to trained QGRU .pt state_dict")
     ap.add_argument("--out", type=str, default="checkpoints/fast_all.bin")
