@@ -18,6 +18,7 @@ Mirrored duplicate deals (WBF IMPs/board and tricks/board ± 95% CI, 1 core vs 1
 | Matchup (Strictly Unseen Deals) | Mode | Pairs | IMPs/board | Tricks/board | Speed (ours vs BEN) |
 |---|---|---:|---:|---:|---:|
 | **`v2.0` inside BEN (`cardbot-alone-onnx.conf`)** vs **stock `onnx.conf`** | **Unseen Human BBO Daylongs (MP)** | **292** | **+0.88 ± 0.50** (`p = 0.0005`; **54.3% MP**) | **+0.084 ± 0.054** (`p = 0.002`) | **250** vs 580 ms (**2.32× faster**) |
+| **`v2.0` inside BEN (`cardbot-alone-onnx.conf`)** vs **stock `onnx.conf`** | **Unseen Human BBO Daylongs (IMPs)** | **292** | **+0.32 ± 0.46** (**53.9% W**, `p = 0.036`) | **+0.063 ± 0.062** (`p = 0.046`) | **245** vs 569 ms (**2.32× faster**) |
 | **`v2.0` inside BEN (`cardbot-alone-onnx.conf`)** vs **stock `onnx.conf`** | **BEN-bid All-Strain (MP)** | **400** | **+0.25 ± 0.33** (**52.4% MP**) | +0.024 ± 0.041 | **385** vs 891 ms (**2.31× faster**) |
 | **`v2.0` inside BEN (`cardbot-alone-onnx.conf`)** vs **stock `onnx.conf`** | **BEN-bid All-Strain (IMPs)** | **400** | +0.09 ± 0.35 (**53.4% W**, `p = 0.037`) | +0.035 ± 0.046 | **385** vs 870 ms (**2.26× faster**) |
 | **`v1.0` Minimal 2-Comp (`200w`, `dds13`)** vs **`ben_full_pimc`** | **All Real Unseen Human Deals** *(1,000 PBN + 292 BBO)* | **1,292** | **+0.30 ± 0.22** (`p = 0.0082`) | **+0.032 ± 0.025** (`p = 0.012`) | **653** vs 822 ms (**20.5% faster**) |

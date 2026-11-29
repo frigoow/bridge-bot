@@ -535,6 +535,7 @@ Mirrored duplicate matches running inside `lorserker/ben` (`cardbot-alone-onnx.c
 | Matchup (Strictly Unseen Deals) | Scoring | Pairs | MP (A%) | IMPs/board (95% CI) | Tricks/board | W / T / L | Speed (A vs B) |
 |---|---|---:|---:|---:|---:|---:|---:|
 | **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(Human BBO Daylongs)* | **MP** | **292** | **54.28% ± 3.51%** *(stock 45.72%)* | **+0.877 ± 0.495** (`p = 0.0005`) | **+0.084 ± 0.054** (`p = 0.002`) | **68 / 181 / 43** | **250** vs 580 ms (**2.32× faster**) |
+| **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(Human BBO Daylongs)* | **IMPs** | **292** | **53.94% ± 3.67%** *(stock 46.06%)* | **+0.318 ± 0.462** | **+0.063 ± 0.062** (`p = 0.046`) | **72 / 171 / 49** | **245** vs 569 ms (**2.32× faster**) |
 | **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(BEN All-Strain)* | **MP** | **400** | **52.38% ± 3.12%** *(stock 47.62%)* | **+0.250 ± 0.333** | +0.024 ± 0.041 | **91 / 237 / 72** | **385** vs 891 ms (**2.31× faster**) |
 | **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(BEN All-Strain)* | **IMPs** | **400** | **53.38% ± 3.17%** *(stock 46.62%)* | +0.092 ± 0.348 | +0.035 ± 0.046 | **98 / 231 / 71** | **385** vs 870 ms (**2.26× faster**) |
 | **`v2.0` `cardbot-alone` vs `6056580` `cardbot-alone`** *(BEN All-Strain)* | **MP** | **400** | **50.75% ± 2.80%** | +0.152 ± 0.301 | +0.007 ± 0.038 | 68 / 270 / 62 | **361** vs 381 ms (**1.06× faster**) |
