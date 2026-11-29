@@ -513,4 +513,30 @@ Deployed `v2.0` stack (`suit_rich_exit4_fast`, `suit_rich_belief_v3_best`, `nt_r
 | **`v2.0` (`629/78`) vs `ben_dds_auc:16:6`** *(Human BBO Daylongs)* | 292 | +0.418 ± 0.560 | **+0.062 ± 0.059** (`p = 0.039`) | 29.1% / 47.9% / 22.9% | **108.2** | 121.5 (11% faster) |
 | **`v2.0` (`629/78`) vs `v1.0` (`585/54`)** *(Human BBO Daylongs)* | 292 | **+0.596 ± 0.509** (`p = 0.022`) | +0.034 ± 0.057 | **27.4% / 51.7% / 20.9%** | 110.8 | 109.5 |
 
+### Direct Sampler Comparison vs Stock BEN `Sample.init_rollout_states()` (`onnx.conf`, Tricks 1–10, 1 core)
+
+Honors (`A–8`) are exact 1-to-1 in BEN's 32-card hands; All-52 uses BEN's exact analytical pip marginal (`k / M`) without random shuffle noise:
+
+| Dataset | Method | Honors CE *(lower=better)* | Honors Acc (`A–8`) | All-52 CE | All-52 Acc | Early / Mid / Late CE | ms/pos |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **35 Unseen BEN-bid Deals** *(624 pos)* | Uniform marginals *(voids only)* | 0.6537 | 54.85% | 0.6497 | 55.23% | 0.679 / 0.658 / 0.605 | 0.0 |
+| **35 Unseen BEN-bid Deals** *(624 pos)* | Stock BEN `init_rollout_states()` | 0.8057 | 65.73% | 0.7551 | 64.43% | 0.818 / 0.865 / 0.710 | 298.5 |
+| **35 Unseen BEN-bid Deals** *(624 pos)* | Cardbot `v2.0` `BeliefNet` alone | **0.5336** | **69.61%** | **0.5504** | 67.58% | **0.584** / 0.547 / **0.430** | **2.4 (124× faster)** |
+| **35 Unseen BEN-bid Deals** *(624 pos)* | Cardbot `v2.0` Full (`bdraw` + `bidder`) | 0.5353 | 69.14% | 0.5520 | **67.69%** | 0.583 / **0.541** / 0.445 | **62.3 (4.8× faster)** |
+| **35 Unseen Human BBO Daylongs** *(629 pos)* | Uniform marginals *(voids only)* | 0.6418 | 56.52% | 0.6460 | 55.82% | 0.684 / 0.640 / 0.574 | 0.0 |
+| **35 Unseen Human BBO Daylongs** *(629 pos)* | Stock BEN `init_rollout_states()` | 0.9001 | 64.99% | 0.8051 | 64.09% | 0.966 / 0.974 / 0.693 | 332.1 |
+| **35 Unseen Human BBO Daylongs** *(629 pos)* | Cardbot `v2.0` `BeliefNet` alone | 0.5562 | 69.08% | 0.5693 | 67.44% | 0.610 / 0.556 / 0.468 | **2.4 (138× faster)** |
+| **35 Unseen Human BBO Daylongs** *(629 pos)* | Cardbot `v2.0` Full (`bdraw` + `bidder`) | **0.5481** | **69.94%** | **0.5656** | **67.93%** | **0.604 / 0.550 / 0.453** | **71.8 (4.6× faster)** |
+
+### Exact BEN-vs-BEN MP & IMP Matches (`lorserker/ben` PR #210: `cardbot-alone-onnx.conf` `v2.0` vs stock `onnx.conf`)
+
+Mirrored duplicate matches running inside `lorserker/ben` (`cardbot-alone-onnx.conf` with `v2.0` ONNX models + `fast_scores_nn` + MP/IMP-aware `cardbot_use_lead = True` vs full unmodified stock `onnx.conf` with BGADLL + SuitC + DDS, matching `matchpoint` flag on both sides):
+
+| Matchup (Strictly Unseen Deals) | Scoring | Pairs | MP (A%) | IMPs/board (95% CI) | Tricks/board | W / T / L | Speed (A vs B) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(Human BBO Daylongs)* | **MP** | **292** | **54.28% ± 3.51%** *(stock 45.72%)* | **+0.877 ± 0.495** (`p = 0.0005`) | **+0.084 ± 0.054** (`p = 0.002`) | **68 / 181 / 43** | **250** vs 580 ms (**2.32× faster**) |
+| **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(BEN All-Strain)* | **MP** | **400** | **52.38% ± 3.12%** *(stock 47.62%)* | **+0.250 ± 0.333** | +0.024 ± 0.041 | **91 / 237 / 72** | **385** vs 891 ms (**2.31× faster**) |
+| **`v2.0` `cardbot-alone` vs stock `onnx.conf`** *(BEN All-Strain)* | **IMPs** | **400** | **53.38% ± 3.17%** *(stock 46.62%)* | +0.092 ± 0.348 | +0.035 ± 0.046 | **98 / 231 / 71** | **385** vs 870 ms (**2.26× faster**) |
+| **`v2.0` `cardbot-alone` vs `6056580` `cardbot-alone`** *(BEN All-Strain)* | **MP** | **400** | **50.75% ± 2.80%** | +0.152 ± 0.301 | +0.007 ± 0.038 | 68 / 270 / 62 | **361** vs 381 ms (**1.06× faster**) |
+
 
